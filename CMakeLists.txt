@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 project(nativecast C)
 set(CMAKE_C_STANDARD 11)
-# Eigen mDNS: macOS verbergt ontvangers die via Bonjour op dezelfde Mac zijn aangemeld.
+# Our own mDNS: macOS hides receivers that are registered through Bonjour on the same Mac.
 add_subdirectory(vendor/uxplay/lib/mdnsd)
 add_subdirectory(vendor/uxplay/lib/llhttp)
 add_subdirectory(vendor/uxplay/lib/playfair)

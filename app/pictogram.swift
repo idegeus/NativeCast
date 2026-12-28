@@ -1,4 +1,4 @@
-// Tekent het app-pictogram: het cast-teken in wit op een effen vlak. bouw.sh plakt castIcon uit main.swift hiervoor.
+// Draws the app icon: the cast symbol in white on a plain background. bouw.sh puts castIcon from main.swift in front of this.
 let sizes = [16, 32, 128, 256, 512].flatMap { [($0, 1), ($0, 2)] }
 for (points, scale) in sizes {
     let px = points * scale, s = CGFloat(px) / 1024

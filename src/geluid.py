@@ -1,9 +1,9 @@
-"""AAC-ELD of ALAC (44,1 kHz, stereo) van de Mac omzetten naar Opus (48 kHz, 10 ms).
+"""Converts AAC-ELD or ALAC (44.1 kHz, stereo) from the Mac to Opus (48 kHz, 10 ms).
 
-AAC-ELD (480 samples) hoort bij beeld, ALAC (352 samples) komt als er alleen geluid is.
+AAC-ELD (480 samples) comes with video, ALAC (352 samples) comes when there is only sound.
 
-Decoderen en omrekenen doet AudioToolbox van macOS, coderen doet libopus. Beide via ctypes,
-per pakket, zodat de tijd van elk pakket bekend blijft.
+macOS AudioToolbox does the decoding and resampling, libopus does the encoding. Both through ctypes,
+packet by packet, so the time of every packet stays known.
 """
 import ctypes as C
 import ctypes.util
@@ -11,11 +11,11 @@ import os
 import struct
 from array import array
 
-RATE, CHANNELS, FRAME = 48000, 2, 480   # uitvoer: 10 ms per Opus-frame, zoals Chrome
+RATE, CHANNELS, FRAME = 48000, 2, 480   # output: 10 ms per Opus frame, like Chrome
 IN_RATE, IN_FRAME = 44100, 480
 BITRATE = 128000
 NS = 10 ** 9
-JUMP_NS = 40_000_000                    # grotere sprong in de tijd: opnieuw ijken
+JUMP_NS = 40_000_000                    # larger jump in time: calibrate again
 
 at = C.CDLL("/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox")
 U32, P = C.c_uint32, C.POINTER
@@ -48,7 +48,7 @@ at.AudioConverterFillComplexBuffer.argtypes = [C.c_void_p, InputProc, C.c_void_p
 at.AudioConverterSetProperty.argtypes = [C.c_void_p, U32, U32, C.c_char_p]
 at.AudioConverterDispose.argtypes = [C.c_void_p]
 at.AudioConverterReset.argtypes = [C.c_void_p]
-NO_MORE = 0x6e6f6e65  # eigen code: dit pakket is op, ga niet verder
+NO_MORE = 0x6e6f6e65  # our own code: this packet is used up, stop here
 
 
 def pcm(rate):
@@ -56,7 +56,7 @@ def pcm(rate):
 
 
 class Decoder:
-    """Een pakket erin, 48 kHz float eruit."""
+    """One packet in, 48 kHz float out."""
     name, format, flags, frame, cookie = "AAC-ELD", "aace", 0, IN_FRAME, None
 
     def __init__(self):
@@ -77,7 +77,7 @@ class Decoder:
         if self.packet is None:
             count[0] = 0
             return NO_MORE
-        self.keep = C.create_string_buffer(self.packet, len(self.packet))  # moet blijven bestaan na de aanroep
+        self.keep = C.create_string_buffer(self.packet, len(self.packet))  # must stay alive after the call
         self.desc = PacketDesc(0, 0, len(self.packet))
         buffers[0].buffer.data = C.cast(self.keep, C.c_void_p)
         buffers[0].buffer.size = len(self.packet)
@@ -89,7 +89,7 @@ class Decoder:
         return 0
 
     def decode(self, packet):
-        """Geeft 48 kHz float-samples (stereo, om en om)."""
+        """Returns 48 kHz float samples (stereo, interleaved)."""
         self.packet = packet
         n = U32(4096)
         bufs = BufferList(1, Buffer(CHANNELS, C.sizeof(self.out), C.cast(self.out, C.c_void_p)))
@@ -106,12 +106,12 @@ class EldDecoder(Decoder):
 
 class AlacDecoder(Decoder):
     name, format, flags, frame = "ALAC", "alac", 1, 352  # 1: 16 bits
-    # ALACSpecificConfig; vaste waarden van AirPlay (352 16 40 10 14 2 255 0 0 44100)
+    # ALACSpecificConfig; fixed AirPlay values (352 16 40 10 14 2 255 0 0 44100)
     cookie = struct.pack(">IBBBBBBHIII", 352, 0, 16, 40, 10, 14, 2, 255, 0, 0, IN_RATE)
 
 
 def _libopus():
-    own = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "libopus.0.dylib")  # in de app
+    own = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "libopus.0.dylib")  # inside the app
     for name in (own, "/opt/homebrew/lib/libopus.dylib", "/usr/local/lib/libopus.dylib", ctypes.util.find_library("opus")):
         try:
             if name:
@@ -127,10 +127,10 @@ class OpusEncoder:
         self.lib.opus_encoder_create.restype = C.c_void_p
         self.lib.opus_encode_float.argtypes = [C.c_void_p, C.c_void_p, C.c_int, C.c_char_p, C.c_int32]
         err = C.c_int()
-        self.enc = C.c_void_p(self.lib.opus_encoder_create(RATE, CHANNELS, 2051, C.byref(err)))  # 2051: lage vertraging
+        self.enc = C.c_void_p(self.lib.opus_encoder_create(RATE, CHANNELS, 2051, C.byref(err)))  # 2051: low delay
         if err.value:
             raise RuntimeError("Opus start niet: %d" % err.value)
-        # Variadisch: met argtypes voor de vaste argumenten regelt ctypes de rest goed.
+        # Variadic: with argtypes for the fixed arguments, ctypes handles the rest correctly.
         ctl = self.lib.opus_encoder_ctl
         ctl.argtypes = [C.c_void_p, C.c_int]
         ctl(self.enc, 4002, C.c_int32(bitrate))
@@ -148,10 +148,10 @@ class OpusEncoder:
 
 
 class Transcoder:
-    """feed() krijgt een AAC-ELD-pakket met zijn tijd en geeft [(opus, tijd)] terug.
+    """feed() takes an AAC-ELD or ALAC packet with its time and returns [(opus, time)].
 
-    De uitvoer telt samples door, zodat Opus-frames exact 10 ms na elkaar komen. Gaten (niets te
-    horen op de Mac, verloren pakketten) worden met stilte gevuld, zoals Chrome ook doet."""
+    The output keeps counting samples, so Opus frames follow each other by exactly 10 ms. Gaps (nothing
+    to hear on the Mac, lost packets) are filled with silence, as Chrome does too."""
 
     def __init__(self):
         self.decoders, self.enc = {}, OpusEncoder()
@@ -178,7 +178,7 @@ class Transcoder:
         if abs(ahead) > JUMP_NS:
             self.jumps += 1
             if ahead < 0:
-                return []  # deze tijd is al met stilte gevuld: overslaan tot het weer klopt
+                return []  # this time was already filled with silence: skip until it matches again
             out = self.silence(when)
         if self.gain != 1.0:
             g = self.gain
@@ -190,11 +190,11 @@ class Transcoder:
         return self.anchor + (self.count + len(self.rest) // CHANNELS) * NS // RATE
 
     def silence(self, until):
-        """Vult de stroom met stilte tot een tijdstip, zodat de tv nooit een gat in het geluid ziet."""
+        """Fills the stream with silence up to a point in time, so the TV never sees a gap in the sound."""
         if self.anchor is None:
             self.anchor = until
         n = max(0, (until - self.expected()) * RATE // NS)
-        if n > RATE:  # meer dan een seconde achter (Mac sliep?): opnieuw ijken
+        if n > RATE:  # more than a second behind (was the Mac asleep?): calibrate again
             self.anchor, self.count, self.rest, n = until, 0, array("f"), 0
         self.rest.extend(array("f", bytes(4 * CHANNELS * n)))
         self.filled += n

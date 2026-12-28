@@ -1,15 +1,15 @@
-// GPL-3.0-or-later. Menubalk-app: toont de Chromecasts en laat dienst.py het werk doen.
+// GPL-3.0-or-later. Menu bar app: shows the Chromecasts and lets dienst.py do the work.
 import AppKit
 import os
 import ServiceManagement
 
-/// Tekst in de taal van de gebruiker, uit talen/<taal>.lproj; Engels als die taal er niet is.
+/// Text in the user's language, from talen/<language>.lproj; English if that language is not available.
 func L(_ key: String, _ args: CVarArg...) -> String {
     let text = NSLocalizedString(key, comment: "")
     return args.isEmpty ? text : String(format: text, arguments: args)
 }
 
-/// De dienst geeft redenen in het Nederlands, net als in het logboek; hier de vertaling voor het menu.
+/// The service reports reasons in Dutch, as in the log; this maps them to translated menu texts.
 func reasonKey(_ s: String) -> String {
     if s.contains("neemt geen geluid aan") { return "reason.nosound" }
     if s.contains("reageert niet meer") { return "reason.silent" }
@@ -37,7 +37,7 @@ struct Tv: Decodable {
 }
 struct Update: Decodable { let tvs: [Tv] }
 
-/// Het bekende cast-teken op een raster van 22 bij 18; tijdens het casten is het scherm gevuld.
+/// The familiar cast symbol on a 22 by 18 grid; the screen is filled while casting.
 func castIcon(playing: Bool) -> NSImage {
     let scale = 17.0 / 22
     let image = NSImage(size: NSSize(width: 22 * scale, height: 18 * scale), flipped: false) { _ in
@@ -63,7 +63,7 @@ func castIcon(playing: Bool) -> NSImage {
         fill.move(to: .zero)
         fill.appendArc(withCenter: .zero, radius: 3, startAngle: 0, endAngle: 90)
         fill.close()
-        if playing {  // het scherm, met de golven eruit gespaard
+        if playing {  // the screen, with the waves left out
             fill.move(to: NSPoint(x: 4, y: 14))
             fill.line(to: NSPoint(x: 18, y: 14))
             fill.line(to: NSPoint(x: 18, y: 4))
@@ -74,12 +74,12 @@ func castIcon(playing: Bool) -> NSImage {
         fill.fill()
         return true
     }
-    image.isTemplate = true  // macOS kleurt mee met licht en donker
+    image.isTemplate = true  // macOS adapts the colour to light and dark
     image.accessibilityDescription = "NativeCast"
     return image
 }
 
-/// Wat er met het beeldscherm van de tv moet gebeuren zodra het casten begint.
+/// What should happen to the TV's display once casting starts.
 enum ScreenMode: String, CaseIterable {
     case system = "macos", mirror = "dupliceren", extend = "uitbreiden"
     var title: String {
@@ -96,12 +96,12 @@ struct Display: Equatable {
     let airplay: Bool
 }
 
-/// Beslist welk scherm om moet, en waarheen (0 = uitbreiden). Bij twijfel nil: dan blijven we van de schermen af.
+/// Decides which display to change, and to what (0 = extend). Returns nil when in doubt: then we leave the displays alone.
 func screenChange(_ mode: ScreenMode, online: [Display], main: CGDirectDisplayID)
     -> (display: CGDirectDisplayID, mirror: CGDirectDisplayID)? {
     let airplay = online.filter(\.airplay)
     guard mode != .system, airplay.count == 1, let tv = airplay.first else { return nil }
-    // Een ander scherm dat de tv volgt, of een tv die hoofdscherm is: dat heeft iemand zo gekozen
+    // Another display follows the TV, or the TV is the main display: someone chose that on purpose
     if online.contains(where: { $0.mirrors == tv.id }) || tv.id == main { return nil }
     if mode == .mirror { return tv.mirrors == 0 ? (tv.id, main) : nil }
     return tv.mirrors != 0 ? (tv.id, 0) : nil
@@ -111,7 +111,7 @@ func onlineDisplays() -> [Display] {
     var ids = [CGDirectDisplayID](repeating: 0, count: 32), n: UInt32 = 0
     guard CGGetOnlineDisplayList(32, &ids, &n) == .success else { return [] }
     return ids.prefix(Int(n)).map {
-        // macOS geeft elk AirPlay-scherm merk 'aapl' en model 'airp'
+        // macOS gives every AirPlay display vendor 'aapl' and model 'airp'
         Display(id: $0, mirrors: CGDisplayMirrorsDisplay($0),
                 airplay: CGDisplayVendorNumber($0) == 0x6161_706C && CGDisplayModelNumber($0) == 0x6169_7270)
     }
@@ -183,7 +183,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var env = ProcessInfo.processInfo.environment
         env["PYTHONPATH"] = nil
         env["PYTHONHOME"] = home.path
-        env["PYTHONDONTWRITEBYTECODE"] = "1"  // anders verandert de ondertekende app
+        env["PYTHONDONTWRITEBYTECODE"] = "1"  // otherwise the signed app would change
         p.environment = env
         p.standardInput = toService
         p.standardOutput = fromService
@@ -212,7 +212,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         Task { @MainActor in
                             let before = Set(self.tvs.filter { $0.staat == "speelt" }.map(\.id))
                             self.tvs = update.tvs
-                            // Alleen bij het begin; wie daarna zelf wisselt, houdt zijn keuze
+                            // Only at the start; if the user switches later, that choice stays
                             if update.tvs.contains(where: { $0.staat == "speelt" && !before.contains($0.id) }) {
                                 apply(self.screenMode)
                             }
@@ -249,7 +249,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
         guard service != nil else { return .terminateNow }
         quitting = true
-        try? input?.close()  // dienst.py sluit dan elke tv netjes af
+        try? input?.close()  // dienst.py then closes every TV cleanly
         return .terminateLater
     }
 
@@ -322,7 +322,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func chooseMode(_ sender: NSMenuItem) {
         screenMode = ScreenMode(rawValue: sender.representedObject as! String) ?? .system
-        if tvs.contains(where: { $0.staat == "speelt" }) { apply(screenMode) }  // cast er al iets, dan meteen
+        if tvs.contains(where: { $0.staat == "speelt" }) { apply(screenMode) }  // already casting: apply right away
     }
 
     @objc func search() { send(["zoek": true]) }

@@ -1,9 +1,9 @@
-"""Minimale MP4-schrijver voor H.264 en AAC-ELD (alleen standaardbibliotheek)."""
+"""Minimal MP4 writer for H.264 and AAC-ELD (standard library only)."""
 import struct
 
 
 def split_nals(data):
-    """Splits Annex B (00 00 01 / 00 00 00 01) in losse NAL-units."""
+    """Split Annex B (00 00 01 / 00 00 00 01) into separate NAL units."""
     out, i = [], data.find(b"\0\0\1")
     while i >= 0:
         start = i + 3
@@ -38,7 +38,7 @@ class _Bits:
 
 
 def sps_info(sps):
-    """Geeft (breedte, hoogte, profiel, level) uit een SPS."""
+    """Returns (width, height, profile, level) from an SPS."""
     b = _Bits(sps)
     profile, _, level = b.u(8), b.u(8), b.u(8)
     b.ue()
@@ -105,9 +105,9 @@ class _Track:
 
 
 class Mp4Writer:
-    """Schrijft pakketten direct naar schijf en zet de index er bij close() achter."""
+    """Writes packets straight to disk and appends the index on close()."""
     MS = 1000
-    ASC = bytes.fromhex("f8e85000")  # AAC-ELD, 44,1 kHz, stereo, 480 samples per pakket
+    ASC = bytes.fromhex("f8e85000")  # AAC-ELD, 44.1 kHz, stereo, 480 samples per packet
 
     def __init__(self, path):
         self.f = open(path, "wb")
@@ -123,7 +123,7 @@ class Mp4Writer:
         self.f.write(body)
 
     def add_audio(self, data, ns):
-        """Pakketten sluiten op elkaar aan; bij een gat van meer dan 0,2 s schuift de tijd mee."""
+        """Packets follow each other directly; after a gap of more than 0.2 s the time moves along."""
         t = ns * 44100 // 10 ** 9
         if self.audio.times:
             expected = self.audio.times[-1] + 480

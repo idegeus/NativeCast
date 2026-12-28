@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Houdt per Chromecast een eigen scherm of geluidsuitgang klaar in macOS. Hoort bij de app.
+"""Keeps a separate display or sound output ready in macOS for every Chromecast. Part of the app.
 
-Zoekt steeds naar Chromecasts, speakers en groepen en draait voor elk een eigen live.py. De tv start pas
-als iemand hem in het menu kiest. Praat in JSON-regels met de app:
+Keeps looking for Chromecasts, speakers and groups and runs a separate live.py for each. The TV only starts
+once someone picks it in the menu. Talks to the app in JSON lines:
 
-    stdout  {"tvs": [{"id", "naam", "model", "speaker", "aan", "staat", "uitleg"}]}  bij elke verandering
-            staat: uit, start, klaar, verbinden, speelt, geluid
-    stdin   {"uit": [id, ...]}  welke tv's niet in het menu horen; hierna pas begint het
-            {"stop": id}        stop met casten
-            {"zoek": true}      nu zoeken
-Sluit stdin, dan stopt alles netjes.
+    stdout  {"tvs": [{"id", "naam", "model", "speaker", "aan", "staat", "uitleg"}]}  on every change
+            (naam = name, aan = enabled, staat = state, uitleg = explanation)
+            staat: uit (off), start, klaar (ready), verbinden (connecting), speelt (mirroring), geluid (sound only)
+    stdin   {"uit": [id, ...]}  devices that should not be in the menu; nothing starts before this arrives
+            {"stop": id}        stop casting
+            {"zoek": true}      search now
+When stdin closes, everything stops cleanly.
 """
 import fcntl
 import hashlib
@@ -25,8 +26,8 @@ import test2
 
 SRC = os.path.dirname(os.path.abspath(__file__))
 LOGS = os.environ.get("CAST_LOGS", os.path.expanduser("~/Library/Logs/NativeCast"))
-SEARCH = 20       # seconden tussen zoekrondes
-GONE = 300        # zo lang niet gezien: uit het menu (antwoorden gaan op wifi weleens verloren)
+SEARCH = 20       # seconds between searches
+GONE = 300        # not seen for this long: remove from the menu (replies sometimes get lost on Wi-Fi)
 LOG_MAX = 2_000_000
 BUSY = ("verbinden", "speelt", "geluid")
 
@@ -36,7 +37,7 @@ class Tv:
         self.id, self.info, self.seen = info["id"], info, time.monotonic()
         self.name = info["naam"]
         self.proc = None
-        self.used = None        # (host, poort, naam) waarmee live.py draait
+        self.used = None        # (host, port, name) that live.py is running with
         self.state, self.note = "uit", ""
         self.fails, self.after, self.started = 0, 0, 0
         self.stopping = False
@@ -53,7 +54,7 @@ class Tv:
                    MIRROR_HOST_LABEL="cast-" + h[:12],
                    MIRROR_PI="-".join((h[12:20], h[20:24], "4" + h[24:27], "8" + h[27:30], h[30:42])))
         if not self.info["beeld"]:
-            # Geen MIRROR_MODEL van een AirPort Express: dan gebruikt macOS het oude ANNOUNCE, dat wij niet kennen
+            # Never use the MIRROR_MODEL of an AirPort Express: macOS then falls back to the old ANNOUNCE, which we do not support
             env.update(CAST_SPEAKER="1", MIRROR_AUDIO_ONLY="1")
         self.used = (self.info["host"], self.info["poort"], self.name)
         self.state, self.stopping, self.started = "start", False, time.monotonic()
@@ -125,7 +126,7 @@ class Service:
             self.search.clear()
             try:
                 found = test2.find(3)
-            except OSError:  # geen netwerk
+            except OSError:  # no network
                 found = []
             with self.lock:
                 for info in found:
@@ -141,7 +142,7 @@ class Service:
             self.search.wait(SEARCH)
 
     def names(self):
-        """Namen moeten in het menu uniek zijn en in een DNS-label passen."""
+        """Names must be unique in the menu and fit in a DNS label."""
         taken = set()
         for tv in sorted(self.tvs.values(), key=lambda t: t.id):
             base = name = tv.info["naam"].encode()[:45].decode("utf-8", "ignore")
@@ -219,7 +220,7 @@ def main():
     signal.signal(signal.SIGPIPE, signal.SIG_IGN)
     try:
         service.run()
-    except BrokenPipeError:  # de app is weg; live.py stopt vanzelf als onze pijp sluit
+    except BrokenPipeError:  # the app is gone; live.py stops by itself once our pipe closes
         pass
     return 0
 

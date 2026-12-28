@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Test 2: accepteert de Chromecast een H.264-schermstream? (alleen standaardbibliotheek)
+"""Test 2: does the Chromecast accept an H.264 screen stream? (standard library only)
 
-Stuurt een OFFER en leest het ANSWER. Er wordt nog GEEN beeld gestuurd.
+Sends an OFFER and reads the ANSWER. NO video is sent yet.
 """
 import json
 import os
@@ -19,7 +19,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NS = "urn:x-cast:com.google.cast."
 CONN, BEAT, RECV, RTC = NS + "tp.connection", NS + "tp.heartbeat", NS + "receiver", NS + "webrtc"
 MIRROR_APP = "0F5096E8"
-AUDIO_APP = "85CDB22F"  # dezelfde app voor speakers
+AUDIO_APP = "85CDB22F"  # the same app for speakers
 APPS = {MIRROR_APP: "spiegelen (beeld+geluid)", "85CDB22F": "spiegelen (alleen geluid)",
         "674A0243": "Android-schermspiegelen", "CC1AD845": "standaard mediaspeler"}
 FULL_CONNECT = {"type": "CONNECT", "origin": {}, "userAgent": "CastMenutest", "connType": 0,
@@ -46,7 +46,7 @@ def _name(data, pos):
 
 
 def parse_mdns(data, sender):
-    """Geeft per Chromecast in een antwoord: naam, model, host, poort, id en of hij beeld en geluid heeft."""
+    """Returns for each Chromecast in a reply: name, model, host, port, id, and whether it has video and sound."""
     qd, an, ns_, ar = struct.unpack(">4H", data[4:12])
     pos = 12
     for _ in range(qd):
@@ -110,7 +110,7 @@ def discover(seconds=4):
     return [(d["naam"], d["model"], d["host"], d["poort"]) for d in find(seconds)]
 
 
-# --- Cast-kanaal (TLS + protobuf CastMessage) ---------------------------
+# --- Cast channel (TLS + protobuf CastMessage) ---------------------------
 def _varint(n):
     out = b""
     while n > 127:
@@ -160,7 +160,7 @@ class Cast:
     def __init__(self, host, port):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE  # Cast-apparaten hebben een zelfondertekend certificaat.
+        ctx.verify_mode = ssl.CERT_NONE  # Cast devices have a self-signed certificate.
         self.s = ctx.wrap_socket(socket.create_connection((host, port), 6))
         self.me = "sender-%d" % random.randrange(10 ** 6)
         self.buf, self.rid, self.log = b"", 0, []
@@ -193,7 +193,7 @@ class Cast:
                     if m["json"].get("type") == "PING":
                         self.send(m["src"], BEAT, {"type": "PONG"})
                         continue
-                    # Sommige antwoorden gebruiken "responseType" in plaats van "type".
+                    # Some replies use "responseType" instead of "type".
                     m["json"].setdefault("type", m["json"].get("responseType"))
                     st = m["json"].get("status")
                     self.log.append(("<-", "%s%s" % (m["json"].get("type"), "(%s)" % st if isinstance(st, str) else "")))
@@ -220,7 +220,7 @@ class Cast:
 
 def app_of(m):
     status = m.get("status")
-    if not isinstance(status, dict):  # LAUNCH_STATUS heeft hier tekst, bv. USER_PENDING_AUTHORIZATION
+    if not isinstance(status, dict):  # LAUNCH_STATUS has text here, e.g. USER_PENDING_AUTHORIZATION
         return None
     for a in status.get("applications") or []:
         if a.get("appId") in (MIRROR_APP, AUDIO_APP) and a.get("transportId"):
@@ -242,15 +242,15 @@ def offer(codec, seq):
 
 
 def scan(device):
-    """Vraagt zonder iets te starten welke apps het apparaat kent."""
+    """Asks which apps the device knows, without starting anything."""
     host, port = device[2], device[3]
     out = {"apps": None, "firmware": "?", "nu": "?", "fout": None}
     try:
-        # Alleen het lokale apparaat zelf, dus zonder systeemproxy.
+        # Only the local device itself, so without the system proxy.
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         info = json.loads(opener.open("http://%s:8008/setup/eureka_info" % host, timeout=3).read(65536))
         out["firmware"] = str(info.get("cast_build_revision") or info.get("build_version") or "?")
-    except Exception:  # deze info is alleen extra; elk probleem hier mag de test niet stoppen
+    except Exception:  # this is only extra information; no problem here may stop the test
         pass
     c = None
     try:
@@ -274,7 +274,7 @@ def scan(device):
 
 
 def launch(c, res, app_id=MIRROR_APP):
-    """Probeert de spiegel-app op een paar manieren te starten."""
+    """Tries a few ways to start the mirroring app."""
     tries = [("kort", {}), ("app-types", {"supportedAppTypes": ["WEB", "ANDROID_TV"], "language": "en-US"}), ("nogmaals", {})]
     for i, (label, extra) in enumerate(tries):
         if i:
@@ -299,7 +299,7 @@ def launch(c, res, app_id=MIRROR_APP):
 
 
 def probe(host, port):
-    """Start de spiegel-app, vraag mogelijkheden, bied H.264 aan en stop weer."""
+    """Starts the mirroring app, asks for its capabilities, offers H.264 and stops again."""
     res = {"h264": None, "fout": None, "mediaCaps": None, "constraints": None, "pogingen": []}
     c = Cast(host, port)
     session = None

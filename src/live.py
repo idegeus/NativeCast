@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Zet de Mac live op een Chromecast. Beeld gaat ongewijzigd door, geluid wordt Opus.
+"""Casts the Mac live to a Chromecast. Video is passed on unchanged, sound becomes Opus.
 
-Wordt de tv alleen als geluidsuitgang gekozen, dan gaat er alleen geluid heen (play_sound).
+If the TV is only chosen as a sound output, only sound is sent (play_sound).
 
     python3 src/live.py 192.168.1.50
 
-Zet "Cast-test" in Schermsynchronisatie. De tv wordt pas gestart als er in dat menu voor
-gekozen is. Stoppen: in het menu loskoppelen, of dit programma TERM/Ctrl+C sturen.
+Puts "Cast-test" in Screen Mirroring. The TV only starts once it is chosen in that menu.
+To stop: disconnect in the menu, or send this program TERM/Ctrl+C.
 """
 import ctypes
 import os
@@ -27,22 +27,22 @@ from zender import DELAY_MS, HERE, Session
 
 NAME = os.environ.get("TEST_NAAM", "Cast-test")
 RESULTS = os.environ.get("RESULTAAT_MAP", os.path.join(HERE, "resultaat"))
-MANAGED = "CAST_BEHEERD" in os.environ  # gestart door dienst.py: meldt zijn toestand en stopt als stdin sluit
+MANAGED = "CAST_BEHEERD" in os.environ  # started by dienst.py: reports its state and stops when stdin closes
 START = b"\0\0\0\1"
-KEY_WAIT = 2.5        # zo lang wachten op een gevraagd keyframe voor we de achterstand inhalen
-KEY_GAP = 1.0         # hooguit een verzoek per seconde
-FPS = int(os.environ.get("BEELDEN", 30))  # 60 kan ook; 30 keek op een echte tv rustiger
-FROZEN = 10           # noodrem: zo lang geen beeld en ook het venstersysteem van de Mac antwoordt niet (de Mac liep zo een keer vast)
+KEY_WAIT = 2.5        # how long to wait for a requested keyframe before catching up on the backlog
+KEY_GAP = 1.0         # at most one request per second
+FPS = int(os.environ.get("BEELDEN", 30))  # 60 works too; 30 looked calmer on a real TV
+FROZEN = 10           # emergency stop: no picture for this long and the Mac's window system does not answer either (the Mac once froze this way)
 MAX_LATE_NS = 150_000_000
-KEY_EVERY = float(os.environ.get("KEYFRAME_ELKE", 5))  # vast ritme, zodat de tv altijd snel een vers begin heeft
-FILL_NS = 200_000_000  # zo lang wachten op geluid van de Mac voor we stilte sturen
-SILENT_TV = 15        # seconden zonder bericht van de tv
-SPEAKER = "CAST_SPEAKER" in os.environ  # een speaker of groep: geen beeld
+KEY_EVERY = float(os.environ.get("KEYFRAME_ELKE", 5))  # fixed rhythm, so the TV always gets a fresh starting point soon
+FILL_NS = 200_000_000  # how long to wait for sound from the Mac before sending silence
+SILENT_TV = 15        # seconds without any message from the TV
+SPEAKER = "CAST_SPEAKER" in os.environ  # a speaker or group: no video
 DELAY_NS = DELAY_MS * 1_000_000
-EARLY_NS = 100_000_000  # alleen geluid: hooguit zoveel eerder versturen dan nodig
-VIDEO_WAIT = 1.0      # komt er geluid zonder beeld binnen, dan zo lang wachten of er toch beeld volgt
-SOUND_IDLE = 60       # zo lang geen geluid van de Mac: tv of speaker loslaten; de uitgang blijft bestaan
-SILENT_MAC = 10       # seconden zonder beeld nadat de Mac de sessie sloot
+EARLY_NS = 100_000_000  # sound only: send at most this much earlier than needed
+VIDEO_WAIT = 1.0      # when sound arrives without video, wait this long in case video still follows
+SOUND_IDLE = 60       # no sound from the Mac for this long: release the TV or speaker; the output stays available
+SILENT_MAC = 10       # seconds without video after the Mac closed the session
 
 
 def event(state, detail=""):
@@ -57,15 +57,15 @@ def follow_parent():
 
 
 def key_plist():
-    """Binaire plist {"type": "forceKeyFrame"}; plistlib is niet op elke Homebrew-Python bruikbaar."""
+    """Binary plist {"type": "forceKeyFrame"}; plistlib does not work in every Homebrew Python."""
     body = b"bplist00" + b"\xd1\x01\x02" + b"\x54type" + b"\x5dforceKeyFrame"
     return body + bytes([8, 11, 16]) + struct.pack(">6xBBQQQ", 1, 1, 3, 0, len(body))
 
 
 class MacEvents:
-    """AirPlay-eventkanaal: de Mac verbindt hiermee en wij kunnen om een keyframe vragen.
+    """AirPlay event channel: the Mac connects to it and we can ask for a keyframe.
 
-    Volgt src/airplay-events.js uit iphone-native-mirror (GPLv3).
+    Follows src/airplay-events.js from iphone-native-mirror (GPLv3).
     """
 
     def __init__(self):
@@ -81,7 +81,7 @@ class MacEvents:
             except OSError:
                 return
             if peer[0].split("%")[0] != conn.getsockname()[0].split("%")[0]:
-                conn.close()  # alleen deze Mac zelf
+                conn.close()  # this Mac only
                 continue
             self.conn = conn
             threading.Thread(target=self._read, args=(conn,), daemon=True).start()
@@ -116,31 +116,31 @@ class MacEvents:
 
 
 class MacVideo:
-    """Leest de ontvanger. Bewaart zolang de tv nog niet meedoet alles sinds het laatste keyframe."""
+    """Reads the receiver. Until the TV has joined, keeps everything since the last keyframe."""
 
     def __init__(self, events):
         self.cond = threading.Condition()
-        self.queue = deque()  # (data, keyframe, tijd)
-        self.live = False     # True: niets meer weggooien, de zender leest mee
+        self.queue = deque()  # (data, keyframe, time)
+        self.live = False     # True: stop discarding, the sender is reading along
         self.frames = self.keys = 0
         self.closed = False
         self.stopped_at = None
         self.last = time.monotonic()
         self.offset = None
-        self.audio = deque(maxlen=400)  # (soort, pakket, tijd van versturen); ruim 3 s
-        self.sound_from = self.sound_last = None  # geluid zonder beeld: begin en laatste pakket
-        self.hold = False     # de tv is overgenomen: pas weer meedoen als het geluid is gestopt
+        self.audio = deque(maxlen=400)  # (kind, packet, time to send); a little over 3 s
+        self.sound_from = self.sound_last = None  # sound without video: start and latest packet
+        self.hold = False     # the TV was taken over: only join again once the sound has stopped
         self.connections = 0
         self.audio_event = threading.Event()
         self.sounds, self.volume = 0, 0.0
-        self.late = {"V": [], "A": []}  # aankomst min Mac-tijd, in ns
+        self.late = {"V": [], "A": []}  # arrival minus Mac time, in ns
         self.sound, self.size = {}, None
-        self.times = []       # (Mac-tijd, aankomst, onze tijd, bytes, keyframe) per beeld; geen inhoud
-        self.gap, self.sent_at = 0, None  # langste stilte naar de tv, laatste frame
+        self.times = []       # (Mac time, arrival, our time, bytes, keyframe) per picture; no content
+        self.gap, self.sent_at = 0, None  # longest silence towards the TV, last frame
         os.makedirs(RESULTS, exist_ok=True)
         self.log = open(os.path.join(RESULTS, "live.log"), "w")
         env = dict(os.environ, MIRROR_HOST_LABEL=os.environ.get("MIRROR_HOST_LABEL", "cast-test-ontvanger"), MIRROR_EVENT_PORT=str(events.port), MIRROR_FPS=str(FPS),
-                   MIRROR_LOCAL_ONLY="1")  # anderen op het netwerk mogen niet via ons naar de tv
+                   MIRROR_LOCAL_ONLY="1")  # others on the network must not reach the TV through us
         self.child = subprocess.Popen(
             [os.environ.get("ONTVANGER", os.path.join(HERE, "build", "ontvanger")), NAME],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True)
@@ -155,11 +155,11 @@ class MacVideo:
             if line.startswith("AIRPLAY-READY"):
                 print('  "%s" staat klaar in Schermsynchronisatie.' % NAME, flush=True)
                 event("klaar")
-            elif line.startswith("AIRPLAY-SIZE"):  # komt bij elk keyframe terug
+            elif line.startswith("AIRPLAY-SIZE"):  # repeated with every keyframe
                 if line != self.size:
                     self.size = line
                     print("  Beeldformaat volgens macOS: " + line.split()[1], flush=True)
-            elif line.startswith("AIRPLAY-FLUSH"):  # pauze of andere plek: wat klaarstaat vervalt
+            elif line.startswith("AIRPLAY-FLUSH"):  # paused or moved to another position: drop what is queued
                 self.audio.clear()
             elif line.startswith("AIRPLAY-CONN"):
                 self.connections = int(line.split()[1])
@@ -170,7 +170,7 @@ class MacVideo:
                 self.stopped_at = time.monotonic() if "stopped" in line else None
 
     def _time(self, media):
-        """Tijd van het frame op onze klok; de Mac-tijd geeft een gelijkmatiger ritme dan de aankomst."""
+        """Time of the frame on our clock; Mac time gives a steadier rhythm than arrival time."""
         now = time.monotonic_ns()
         if not media:
             return now
@@ -203,7 +203,7 @@ class MacVideo:
                     late.append(time.monotonic_ns() - media)
             if head[:1] == b"A":
                 self.sounds += 1
-                # Zelfde omrekening als het beeld, zodat beide gelijk lopen op de tv.
+                # Same conversion as the video, so both stay in sync on the TV.
                 if self.live and media and self.offset is not None:
                     self.audio.append(("A", body, media + self.offset))
                     self.audio_event.set()
@@ -239,13 +239,13 @@ class MacVideo:
             self.cond.notify()
 
     def sounding(self):
-        """Er komt nu geluid zonder beeld binnen, al lang genoeg om te weten dat er geen beeld volgt."""
+        """Sound without video is coming in, for long enough to know that no video will follow."""
         now = time.monotonic()
         return (self.sound_last is not None and not self.hold and now - self.sound_last < 1
                 and now - self.sound_from > VIDEO_WAIT)
 
     def wait_first(self):
-        """Wacht tot de Mac iets stuurt: "beeld", "geluid" of None als de ontvanger stopt."""
+        """Waits until the Mac sends something: "beeld" (video), "geluid" (sound), or None when the receiver stops."""
         with self.cond:
             while not self.queue and not self.closed and not self.sounding():
                 self.cond.wait(0.5)
@@ -269,7 +269,7 @@ class MacVideo:
 
 
 def pump_audio(mac, session, stats):
-    """Eigen thread: AAC-ELD van de Mac naar Opus op de tv."""
+    """Own thread: AAC-ELD from the Mac to Opus on the TV."""
     tc, s = Transcoder(), session.audio
     stats["tc"] = tc
     while not mac.closed and not session.ended and session.running:
@@ -278,13 +278,13 @@ def pump_audio(mac, session, stats):
             due = item[2] - time.monotonic_ns() <= EARLY_NS
             if due:
                 item = mac.audio.popleft()
-        except IndexError:  # leeg, of net leeggemaakt door een pauze
+        except IndexError:  # empty, or just emptied by a pause
             due = False
         if due:
             kind, packet, when = item
             late = time.monotonic_ns() - when
             if late > DELAY_NS:
-                stats["old"] = stats.get("old", 0) + 1  # had al moeten klinken
+                stats["old"] = stats.get("old", 0) + 1  # should have been heard already
                 continue
             stats["late"] = max(stats.get("late", 0), late // 1_000_000)
             tc.set_volume(mac.volume)
@@ -300,7 +300,7 @@ def pump_audio(mac, session, stats):
 
 
 def play_sound(mac, session):
-    """Alleen geluid. Geeft (reden, opnieuw proberen) terug; de ontvanger blijft daarna gewoon staan."""
+    """Sound only. Returns (reason, try again); the receiver simply stays available afterwards."""
     s = session.audio
     if not s:
         return "het apparaat neemt geen geluid aan", False
@@ -350,12 +350,12 @@ def sound_session(mac, host, port):
     if not mac.closed:
         event("klaar")
     if not retry:
-        mac.hold = True  # iemand anders gebruikt de tv, of hij wil niet: niet blijven proberen
+        mac.hold = True  # someone else is using the TV, or it refuses: do not keep trying
 
 
 class WindowServer:
-    """Kijkt elke seconde of het venstersysteem nog antwoordt. Geen beeld is op zich normaal: bij een
-    stilstaand scherm stuurt macOS niets."""
+    """Checks every second whether the window system still answers. No picture is normal in itself:
+    macOS sends nothing while the screen is still."""
 
     def __init__(self):
         self.last, self.on = time.monotonic(), True
@@ -367,7 +367,7 @@ class WindowServer:
         cg.CGWindowListCopyWindowInfo.restype = ctypes.c_void_p
         cf.CFRelease.argtypes = [ctypes.c_void_p]
         while self.on:
-            windows = cg.CGWindowListCopyWindowInfo(1, 0)  # blijft hangen zolang het venstersysteem vastzit
+            windows = cg.CGWindowListCopyWindowInfo(1, 0)  # hangs for as long as the window system is stuck
             if windows:
                 cf.CFRelease(windows)
             self.last = time.monotonic()
@@ -378,7 +378,7 @@ class WindowServer:
 
 
 def forward(mac, session, events):
-    """Stuurt frames door tot een van beide kanten stopt. Geeft de reden terug."""
+    """Passes frames on until either side stops. Returns the reason."""
     s = session.stream
     keys_before = mac.keys
     asked = events.request_key()
@@ -411,8 +411,8 @@ def forward(mac, session, events):
             return "noodrem: de Mac reageerde %d s niet" % FROZEN, worst
         if now - s.last_feedback > SILENT_TV and s.in_flight() > 0:
             return "de tv reageert niet meer", worst
-        # Een verzoek onderbreekt de encoder van macOS even. Kwam er sinds het vorige geen beeld (stilstaand
-        # scherm), dan heeft nog een verzoek geen zin: het volgende beeld wordt al een keyframe.
+        # A request briefly interrupts the macOS encoder. If no picture came since the last one (still
+        # screen), another request is pointless: the next picture will be a keyframe anyway.
         if last_sent > last_ask and now - last_ask >= KEY_GAP and (
                 s.want_key or (now - last_ask >= KEY_EVERY and s.in_flight() < 20)):
             last_ask = now
@@ -444,7 +444,7 @@ def forward(mac, session, events):
         if item is None:
             continue
         data, key, when = item
-        # Alleen bij het inhalen: niet sneller sturen dan de tv bevestigt.
+        # Only while catching up: do not send faster than the TV acknowledges.
         while len(mac.queue) > 15 and s.in_flight() > 30 and not session.ended \
                 and time.monotonic() - s.last_feedback < 1:
             time.sleep(0.005)
@@ -492,12 +492,12 @@ def main():
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         took = time.monotonic() - began if began else 0
         silent = time.monotonic() - mac.sent_at if mac.sent_at else 0
-        mac.close()  # eerst de Mac loslaten, dan pas de tv
+        mac.close()  # release the Mac first, then the TV
         if session:
             session.close()
     event("einde", reason)
     if MANAGED and not session:
-        return 0  # niets gespeeld: het verslag van de vorige sessie blijft staan
+        return 0  # nothing was played: keep the report of the previous session
     lines = ["TEST 4 - live scherm met geluid naar %s" % host, "Afloop: " + reason, "Duur: %.0f s" % took,
              "Van de Mac: %d frames, %d keyframes" % (mac.frames, mac.keys),
              "Keyframes gevraagd: %d, door macOS goedgekeurd: %d, geweigerd: %d" % (events.asked, events.ok, events.bad)]

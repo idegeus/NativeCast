@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test 1: verschijnt de ontvanger in Schermsynchronisatie en komen beeld en geluid binnen?"""
+"""Test 1: does the receiver show up in Screen Mirroring, and do video and sound come in?"""
 import os
 import re
 import statistics
@@ -34,14 +34,14 @@ def main():
         os.remove(video_path)
     log = open(os.path.join(OUT, "test1.log"), "w")
     env = dict(os.environ, MIRROR_HOST_LABEL="cast-test-ontvanger")
-    # Eigen sessie, zodat Ctrl+C alleen dit script raakt en de opname netjes sluit.
+    # Own session, so Ctrl+C only hits this script and the recording closes cleanly.
     child = subprocess.Popen([os.environ.get("ONTVANGER", os.path.join(HERE, "build", "ontvanger")), NAME],
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True)
 
     def watch():
         for raw in child.stderr:
             line = raw.decode("utf-8", "replace").rstrip()
-            # Sleutels en sessiegegevens niet in het log bewaren.
+            # Do not keep keys and session data in the log.
             log.write(re.sub(r"[0-9a-fA-F]{32,}", "<verborgen>", line) + "\n")
             log.flush()
             if line.startswith("AIRPLAY-READY"):
@@ -140,7 +140,7 @@ def main():
                   "Langste pauze tussen frames: %.0f ms" % (longest * 1000),
                   "Opname: resultaat/opname.mp4"]
         if offsets["A"] and offsets["V"]:
-            # Beide tijden komen van dezelfde Mac-klok; dit verschil is later nodig om synchroon te casten.
+            # Both times come from the same Mac clock; this difference is needed later to cast in sync.
             diff = (statistics.median(offsets["A"]) - statistics.median(offsets["V"])) / 1e6
             lines.insert(-1, "Verschil geluid/beeld: %.0f ms" % diff)
     else:

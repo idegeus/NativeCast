@@ -90,7 +90,7 @@ checks them, and puts them in `build/NativeCast.app`. Nothing is installed on yo
 
 ## Code
 
-Comments and logs are in Dutch.
+Comments are in English. Log messages and some file and variable names are still in Dutch.
 
 | Path | What |
 |---|---|
@@ -111,7 +111,7 @@ GPL-3.0-or-later, see [LICENSE](LICENSE). Built on:
 The app also contains Python, OpenSSL, Opus, libplist, cryptography and cffi. Their licences are in the app,
 in `Contents/Resources/licenties`, and next to the Python packages.
 
-See `vendor/*/HERKOMST.md` and `vendor/uxplay/PATCHES.md` for exact versions and changes.
+See `vendor/*/ORIGIN.md` and `vendor/uxplay/PATCHES.md` for exact versions and changes.
 
 NativeCast is not affiliated with or endorsed by Apple or Google. AirPlay and Mac are trademarks of
 Apple Inc. Chromecast and Google Cast are trademarks of Google LLC.

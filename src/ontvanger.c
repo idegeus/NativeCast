@@ -1,7 +1,7 @@
-// GPL-3.0-or-later. Gebaseerd op native/receiver.c uit iphone-native-mirror
-// (Jose Mosciaro) en de ontvangerkern van UxPlay. Aangepast 28-12-2026:
-// geen telefoon-koppeling, 1080p, tijdstempels, geluid.
-// Beeld (H.264) en geluid (AAC-ELD) gaan samen naar stdout, zie emit().
+// GPL-3.0-or-later. Based on native/receiver.c from iphone-native-mirror
+// (Jose Mosciaro) and the UxPlay receiver core. Modified 28 December 2026:
+// no phone pairing, 1080p, timestamps, sound.
+// Video (H.264) and sound (AAC-ELD or ALAC) go to stdout together, see emit().
 #include "raop.h"
 #include "raop_ntp.h"
 #include <arpa/inet.h>
@@ -30,9 +30,9 @@ static void format(void *cls, unsigned char *ct, unsigned short *spf, bool *scre
 }
 static void reset(void *cls, reset_type_t reason) { (void)cls; (void)reason; }
 static void conn_reset(void *cls, int reason) { (void)cls; (void)reason; }
-// stdout per pakket: soort ('V' beeld, 'A' geluid bij beeld, 'L' alleen geluid), uint32 lengte, uint64 aankomst ns,
-// uint64 afspeeltijd volgens de Mac ns (0 = onbekend), data. Alles big endian.
-// Bij 'L' is de afspeeltijd omgerekend naar CLOCK_UPTIME_RAW, de klok van Pythons time.monotonic.
+// stdout per packet: kind ('V' video, 'A' sound with video, 'L' sound only), uint32 length, uint64 arrival ns,
+// uint64 play time according to the Mac ns (0 = unknown), data. All big endian.
+// For 'L' the play time is converted to CLOCK_UPTIME_RAW, the clock behind Python's time.monotonic.
 static void put64(unsigned char *p, uint64_t v) { for (int i = 7; i >= 0; i--) { p[i] = v & 255; v >>= 8; } }
 static void emit(char kind, const unsigned char *data, int len, uint64_t media) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -40,12 +40,12 @@ static void emit(char kind, const unsigned char *data, int len, uint64_t media) 
     uint32_t n = htonl((uint32_t)len); memcpy(h + 1, &n, 4);
     put64(h + 5, (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec);
     put64(h + 13, media);
-    flockfile(stdout); // beeld en geluid komen uit verschillende threads
+    flockfile(stdout); // video and sound come from different threads
     if (fwrite(h, 21, 1, stdout) != 1 || fwrite(data, 1, len, stdout) != (size_t)len || fflush(stdout)) running = 0;
     funlockfile(stdout);
 }
-// Hoe lang tot dit geluid moet klinken, in ns. In echte sessies geeft UxPlay hier 0 (client_time_received wordt
-// nergens waar); dan nemen we de vaste voorsprong van AirPlay aan. De correctie voor 1900/1970 is voorzorg.
+// How long until this sound should be heard, in ns. In real sessions UxPlay returns 0 here (client_time_received is
+// never set to true); then we assume AirPlay's fixed lead time. The 1900/1970 correction is a precaution.
 static int64_t play_ahead(uint64_t play, uint64_t now) {
     const int64_t second = 1000000000ll, epoch = 2208988800ll * second;
     static int said = 0;
@@ -63,7 +63,7 @@ static void audio(void *cls, raop_ntp_t *ntp, audio_decode_struct *data) {
     static int seen = -1;
     if (seen != data->ct) { seen = data->ct; fprintf(stderr, "AIRPLAY-AUDIO ct=%d\n", seen); }
     if (data->ct == 8 && data->data_len > 0) emit('A', data->data, data->data_len, data->ntp_time_remote); // AAC-ELD
-    if (data->ct == 2 && data->data_len > 0) { // ALAC: geluid zonder beeld, komt ruim voor de afspeeltijd
+    if (data->ct == 2 && data->data_len > 0) { // ALAC: sound without video, arrives well before its play time
         int64_t ahead = play_ahead(data->ntp_time_local, raop_ntp_get_local_time());
         emit('L', data->data, data->data_len, (uint64_t)((int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + ahead));
     }
@@ -117,7 +117,7 @@ int main(int argc, char **argv) {
     const int off[] = {0, 3, 4, 8, 23, 24, 26, 29, 31, 42};
     for (size_t i = 0; i < sizeof(off)/sizeof(off[0]); i++)
         dnssd_set_airplay_features(dns, off[i], 0);
-    if (getenv("MIRROR_AUDIO_ONLY")) { // speaker: geen foto's, diavoorstelling of schermsynchronisatie
+    if (getenv("MIRROR_AUDIO_ONLY")) { // speaker: no photos, slideshow or screen mirroring
         const int screen[] = {1, 5, 7};
         for (size_t i = 0; i < sizeof(screen)/sizeof(screen[0]); i++) dnssd_set_airplay_features(dns, screen[i], 0);
     }
@@ -139,7 +139,7 @@ int main(int argc, char **argv) {
     raop_set_dnssd(raop, dns);
     raop_set_plist(raop, "width", dimension("MIRROR_WIDTH", 1920));
     raop_set_plist(raop, "height", dimension("MIRROR_HEIGHT", 1080));
-    const char *fps = getenv("MIRROR_FPS"); // 30 of 60
+    const char *fps = getenv("MIRROR_FPS"); // 30 or 60
     int rate = fps && !strcmp(fps, "60") ? 60 : 30;
     raop_set_plist(raop, "maxFPS", rate);
     const char *event_port = getenv("MIRROR_EVENT_PORT");
@@ -158,7 +158,7 @@ int main(int argc, char **argv) {
     unsigned int seconds = 0;
     pid_t parent = getppid();
     while (running) {
-        if (getppid() != parent) break; // het programma dat ons startte is weg
+        if (getppid() != parent) break; // the program that started us is gone
 #ifdef EXTERNAL_DNS_SD
         fd_set fds; FD_ZERO(&fds); int max = -1;
         int a = dnssd_get_service_fd(dns, 0), b = dnssd_get_service_fd(dns, 1);
@@ -171,7 +171,7 @@ int main(int argc, char **argv) {
         }
 #else
         sleep(1);
-        // De mDNS-kant werd een keer doof na enkele minuten; daarom elke 30 s opnieuw aanmelden.
+        // The mDNS side once went deaf after a few minutes; so announce again every 30 s.
         if (running && ++seconds % 30 == 0 && dnssd_refresh(dns)) fprintf(stderr, "AIRPLAY-MDNS refresh failed\n");
 #endif
     }

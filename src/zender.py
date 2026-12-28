@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Test 3: stuurt een gemaakte H.264-testvideo naar een Chromecast. ONDERBREEKT de tv.
+"""Test 3: sends a generated H.264 test video to a Chromecast. INTERRUPTS the TV.
 
-    python3 src/zender.py 192.168.1.50 [seconden]
+    python3 src/zender.py 192.168.1.50 [seconds]
 
-Cast Streaming: elk frame wordt versleuteld, in RTP-pakketten verstuurd en bewaard tot de
-tv het heeft. De tv meldt via RTCP wat ontbreekt; die pakketten gaan opnieuw. De aanpak
-volgt MirrorBridge (MIT), zie vendor/mirrorbridge. Er gaat geen schermbeeld naar de tv.
+Cast Streaming: every frame is encrypted, sent in RTP packets and kept until the TV has it.
+The TV reports missing packets over RTCP, and those are sent again. The approach follows
+MirrorBridge (MIT), see vendor/mirrorbridge. No screen content is sent to the TV.
 """
 import os
 import random
@@ -25,17 +25,17 @@ import test2 as cast  # noqa: E402
 from mp4 import split_nals  # noqa: E402
 
 FPS, KBPS = 30, 6000
-DELAY_MS = int(os.environ.get("BUFFER_MS", 800))  # 400 gaf gestotter op 2,4 GHz-wifi (tot 730 ms achterstand)
+DELAY_MS = int(os.environ.get("BUFFER_MS", 800))  # 400 stuttered on 2.4 GHz Wi-Fi (up to 730 ms behind)
 NS = 10 ** 9
 NTP_EPOCH = 2208988800
-NUDGE_NS = 150_000_000    # zo lang niets nieuws verstuurd terwijl er nog iets niet bevestigd is: de tv aansporen
+NUDGE_NS = 150_000_000    # nothing new sent for this long while something is still unacknowledged: nudge the TV
 RESEND_GAP_NS = 20_000_000
-MAX_IN_FLIGHT = 100       # onder 128: frame-nummers zijn op de lijn maar 8 bits
-BURST = 20                # pakketten achter elkaar, daarna even wachten (spaart de wifi)
+MAX_IN_FLIGHT = 100       # below 128: frame numbers are only 8 bits on the wire
+BURST = 20                # packets in a row, then a short wait (easier on the Wi-Fi)
 
 
 class Stream:
-    """Een stroom (beeld of geluid). Frames blijven bewaard tot de tv ze heeft."""
+    """One stream (video or sound). Frames are kept until the TV has them."""
 
     def __init__(self, link, ssrc, receiver_ssrc, payload_type, rate, key, iv_mask, burst=BURST):
         self.link, self.ssrc, self.receiver_ssrc, self.rate, self.burst = link, ssrc, receiver_ssrc, rate, burst
@@ -43,17 +43,17 @@ class Stream:
         self.pack = rtp.Packetizer(ssrc, payload_type)
         self.t0 = link.t0
         self.lock = threading.Lock()
-        self.frames = OrderedDict()  # nummer -> (pakketten, tijd, {pakket: laatst opnieuw})
+        self.frames = OrderedDict()  # number -> (packets, time, {packet: last resend})
         self.next_id, self.acked = 0, -1
         self.skipping = False
         self.n = dict.fromkeys(("frames", "keyframes", "bytes", "opnieuw", "pli", "feedback",
                                 "gedecodeerd", "getoond", "te_laat", "overgeslagen", "aangespoord"), 0)
         self.last_out = self.last_nudge = 0
-        self.want_key = False  # de tv (of een achterstand) heeft een keyframe nodig
+        self.want_key = False  # the TV (or a backlog) needs a keyframe
         self.last_feedback = time.monotonic()
-        self.tv_delay = 0      # targetDelay volgens de tv
-        self.slowest = 0       # traagste bevestiging sinds de laatste meting, ms
-        self.kinds = {}        # soorten RTCP die de tv stuurt
+        self.tv_delay = 0      # targetDelay according to the TV
+        self.slowest = 0       # slowest acknowledgement since the last measurement, ms
+        self.kinds = {}        # kinds of RTCP the TV sends
         link.streams.append(self)
 
     def rtp_time(self, ns):
@@ -63,7 +63,7 @@ class Stream:
         return self.next_id - 1 - self.acked
 
     def send(self, data, key, taken_ns, rtp_time=None):
-        """Verstuurt een frame. Loopt de tv te ver achter, dan pas weer vanaf een keyframe."""
+        """Sends a frame. If the TV is too far behind, resumes only from a keyframe."""
         with self.lock:
             if self.in_flight() >= MAX_IN_FLIGHT and not self.skipping:
                 self.skipping = self.want_key = True
@@ -78,7 +78,7 @@ class Stream:
             self.next_id += 1
             while self.frames:
                 first = next(iter(self.frames))
-                if first > self.acked:  # nooit eerder weggooien: zonder dit frame komt de tv niet verder
+                if first > self.acked:  # never discard earlier: the TV cannot continue without this frame
                     break
                 del self.frames[first]
             self.n["frames"] += 1
@@ -93,8 +93,8 @@ class Stream:
         self.last_out = time.monotonic_ns()
 
     def nudge(self, now):
-        """Ging het laatste pakket voor een stilte verloren, dan weet de tv niet dat hij iets mist.
-        Het slotpakket nog eens sturen laat hem de rest opvragen (zoals Openscreen doet)."""
+        """If the last packet before a silence was lost, the TV does not know it is missing something.
+        Sending the final packet again makes it ask for the rest (as Openscreen does)."""
         with self.lock:
             if self.in_flight() <= 0 or now - max(self.last_out, self.last_nudge) < NUDGE_NS:
                 return
@@ -156,25 +156,25 @@ class Stream:
 
 
 class Link:
-    """De ene UDP-verbinding met de tv: alle stromen eruit, RTCP terug naar de juiste stroom."""
+    """The single UDP connection to the TV: all streams out, RTCP back to the right stream."""
 
     def __init__(self, host, port):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
         self.sock.connect((host, port))
         self.sock.settimeout(0.1)
-        self.t0, self.wall0 = time.monotonic_ns(), time.time_ns()  # gedeelde klok: beeld en geluid gelijk
+        self.t0, self.wall0 = time.monotonic_ns(), time.time_ns()  # shared clock: keeps video and sound in sync
         self.streams = []
         self.error = None
         self.running = True
-        self.report_every = rtp.RTCP_SECONDS  # tijdmelding (RTCP SR), waar de tv zijn klok op zet
+        self.report_every = rtp.RTCP_SECONDS  # time report (RTCP SR), which the TV sets its clock by
         self.reports = 0
         self.thread = threading.Thread(target=self._loop, daemon=True)
 
     def out(self, packet):
         try:
             self.sock.send(packet)
-        except OSError as e:  # volle buffer of tv even weg; de tv vraagt het pakket opnieuw
+        except OSError as e:  # full buffer or TV briefly gone; the TV will ask for the packet again
             self.error = e
 
     def _loop(self):
@@ -214,7 +214,7 @@ class Link:
 
 
 class Session:
-    """Start de spiegel-app en spreekt H.264 en/of Opus af; houdt het kanaal daarna open."""
+    """Starts the mirroring app and negotiates H.264 and/or Opus; keeps the channel open afterwards."""
 
     def __init__(self, host, port=8009, audio=False, fps=FPS, video=True, speaker=False):
         self.c = cast.Cast(host, port)
@@ -235,7 +235,7 @@ class Session:
             msg["offer"]["supportedStreams"][0].update(
                 ssrc=ssrc, aesKey=key.hex(), aesIvMask=iv.hex(), targetDelay=DELAY_MS,
                 maxFrameRate="%d/1000" % (fps * 1000), receiverRtcpEventLog=True, renderMode="video")
-            sound = 1 if video else 0  # nummer van de geluidsstroom
+            sound = 1 if video else 0  # index of the audio stream
             if not video:
                 msg["offer"]["supportedStreams"].clear()
             if audio:
@@ -255,7 +255,7 @@ class Session:
             self.link = Link(host, int(answer["udpPort"]))
             if video:
                 self.stream = Stream(self.link, ssrc, ssrcs.get(0), 96, rtp.VIDEO_CLOCK, key, iv)
-            if audio and sound in ssrcs:  # anders wil de tv geen geluid; dan alleen beeld
+            if audio and sound in ssrcs:  # otherwise the TV does not want sound; then video only
                 self.audio = Stream(self.link, audio_ssrc, ssrcs[sound], 127, 48000, key, iv)
             self.link.thread.start()
             self.thread = threading.Thread(target=self._keepalive, daemon=True)
@@ -296,7 +296,7 @@ class Session:
 
 
 def access_units(pipe):
-    """Splitst H.264 Annex B van ffmpeg in frames; elk frame begint met een AUD."""
+    """Splits H.264 Annex B from ffmpeg into frames; every frame starts with an AUD."""
     aud, buf = b"\0\0\0\1\x09", b""
     while True:
         part = pipe.read1(1 << 18)
@@ -314,7 +314,7 @@ def access_units(pipe):
 
 
 def test_video(seconds):
-    """Bewegend testbeeld met teller, zelfde soort H.264 als macOS stuurt (High, 1080p, geen B-frames)."""
+    """Moving test picture with a counter, the same kind of H.264 as macOS sends (High, 1080p, no B-frames)."""
     return subprocess.Popen(
         ["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=%d" % FPS,
          "-t", str(seconds), "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high",
@@ -337,7 +337,7 @@ def main():
     try:
         video = test_video(seconds)
         units = access_units(video.stdout)
-        first = next(units)  # ffmpeg moet werken voordat we de tv onderbreken
+        first = next(units)  # ffmpeg must work before we interrupt the TV
         session = Session(host, int(port or 8009))
         print("  Starten: %s\n  Antwoord van de tv: %s" % (
             "; ".join(session.res["pogingen"]), {k: v for k, v in session.answer.items() if k != "ssrcs"}), flush=True)
