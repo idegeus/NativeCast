@@ -29,7 +29,10 @@ You need a Mac with Apple silicon and macOS 15 or later. Only tested on macOS 26
 With [Homebrew](https://brew.sh):
 
     brew tap idegeus/nativecast https://github.com/idegeus/NativeCast
-    brew install --cask nativecast
+    brew trust --cask idegeus/nativecast/nativecast
+    brew install --cask idegeus/nativecast/nativecast
+
+Homebrew asks you to trust casks from outside its own collection; the second line does that for this app only.
 
 Or download the zip from [Releases](https://github.com/idegeus/NativeCast/releases), unpack it and move
 NativeCast to your Applications folder.
