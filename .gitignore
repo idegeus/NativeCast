@@ -1,0 +1,10 @@
+build/
+resultaat/
+__pycache__/
+*.pyc
+.DS_Store
+*.log
+*.mp4
+*.h264
+*.aac
+*.wav
