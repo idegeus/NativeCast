@@ -1,6 +1,6 @@
 cask "nativecast" do
-  version "0.2.0"
-  sha256 "28aaa7833dffb1740a655ce7b8a67f691cb72228680c5ac8908576b09b584532"
+  version "0.2.1"
+  sha256 "884d97be9240d5a735100740e77e0129aacdf7908be1fa977d49fbb18b853def"
 
   url "https://github.com/idegeus/NativeCast/releases/download/v#{version}/NativeCast-#{version}.zip"
   name "NativeCast"
@@ -18,9 +18,4 @@ cask "nativecast" do
     "~/Library/Logs/NativeCast",
     "~/Library/Preferences/local.nativecast.plist",
   ]
-
-  caveats <<~EOS
-    This test version is not notarized by Apple yet. If macOS blocks it, open
-    System Settings > Privacy & Security and choose Open Anyway.
-  EOS
 end

@@ -37,8 +37,7 @@ Homebrew asks you to trust casks from outside its own collection; the second lin
 Or download the zip from [Releases](https://github.com/idegeus/NativeCast/releases), unpack it and move
 NativeCast to your Applications folder.
 
-This test version is not notarized by Apple yet, so macOS blocks it the first time. If you trust it, open
-System Settings > Privacy & Security and choose *Open Anyway*.
+The app is signed and notarized by Apple.
 
 macOS asks for access to your local network. NativeCast cannot find any devices without it.
 When started from an Applications folder for the first time, the app also turns on *Open at Login*;
