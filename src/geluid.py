@@ -7,6 +7,7 @@ per pakket, zodat de tijd van elk pakket bekend blijft.
 """
 import ctypes as C
 import ctypes.util
+import os
 import struct
 from array import array
 
@@ -110,7 +111,8 @@ class AlacDecoder(Decoder):
 
 
 def _libopus():
-    for name in ("/opt/homebrew/lib/libopus.dylib", "/usr/local/lib/libopus.dylib", ctypes.util.find_library("opus")):
+    own = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "libopus.0.dylib")  # in de app
+    for name in (own, "/opt/homebrew/lib/libopus.dylib", "/usr/local/lib/libopus.dylib", ctypes.util.find_library("opus")):
         try:
             if name:
                 return C.CDLL(name)

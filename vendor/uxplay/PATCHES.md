@@ -32,3 +32,4 @@ announces again without sending a goodbye.
 other devices on the network do not see this receiver.
 `lib/dnssdint.h`: AIRPLAY_PI can be set per process with MIRROR_PI.
 `lib/dnssdint.h`: the announced model can be set per process with MIRROR_MODEL.
+`lib/CMakeLists.txt`: with NATIVECAST_DEPS set, libplist and OpenSSL come from that folder instead of Homebrew.

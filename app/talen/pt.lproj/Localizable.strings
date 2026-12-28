@@ -15,7 +15,7 @@
 "mode.system" = "Deixar o macOS escolher";
 "mode.mirror" = "Sempre espelhar";
 "mode.extend" = "Sempre estender";
-"problem.python" = "O Python do Homebrew não foi encontrado";
+"problem.python" = "Falta uma parte do app, instale-o novamente";
 "problem.start" = "Não foi possível iniciar: %@";
 "problem.running" = "O NativeCast já está aberto";
 "problem.stopped" = "Interrompido (código %d), reiniciando…";

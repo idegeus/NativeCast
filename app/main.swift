@@ -171,15 +171,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func startService() {
         let resources = Bundle.main.resourceURL!
-        let pythons = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
-        guard let python = pythons.first(where: FileManager.default.isExecutableFile(atPath:)) else {
+        let home = resources.appendingPathComponent("python")
+        let python = home.appendingPathComponent("bin/python3")
+        guard FileManager.default.isExecutableFile(atPath: python.path) else {
             problem = L("problem.python")
             return
         }
         let p = Process(), toService = Pipe(), fromService = Pipe()
-        p.executableURL = URL(fileURLWithPath: python)
-        p.arguments = ["-u", resources.appendingPathComponent("src/dienst.py").path]
+        p.executableURL = python
+        p.arguments = ["-s", "-u", resources.appendingPathComponent("src/dienst.py").path]
         var env = ProcessInfo.processInfo.environment
+        env["PYTHONPATH"] = nil
+        env["PYTHONHOME"] = home.path
         env["PYTHONDONTWRITEBYTECODE"] = "1"  // anders verandert de ondertekende app
         p.environment = env
         p.standardInput = toService

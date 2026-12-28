@@ -22,21 +22,20 @@ Nothing has to be installed on the TV, and everything runs on your own Mac.
 
 The receivers are announced with a network hop limit of 0, so other devices should not see them.
 
-## Requirements
+## Install
 
-- A Mac with Apple silicon and macOS 15 or later. Only tested on macOS 26.2.
-- Xcode and [Homebrew](https://brew.sh).
+You need a Mac with Apple silicon and macOS 15 or later. Only tested on macOS 26.2.
 
-The app uses Python and libraries from Homebrew, so it does not yet run on a Mac without them:
+With [Homebrew](https://brew.sh):
 
-    brew install cmake pkgconf libplist openssl@3 opus python cryptography
+    brew tap idegeus/nativecast https://github.com/idegeus/NativeCast
+    brew install --cask nativecast
 
-## Build and install
+Or download the zip from [Releases](https://github.com/idegeus/NativeCast/releases), unpack it and move
+NativeCast to your Applications folder.
 
-    app/bouw.sh
-    mkdir -p ~/Applications
-    cp -R build/NativeCast.app ~/Applications/
-    open ~/Applications/NativeCast.app
+This test version is not notarized by Apple yet, so macOS blocks it the first time. If you trust it, open
+System Settings > Privacy & Security and choose *Open Anyway*.
 
 macOS asks for access to your local network. NativeCast cannot find any devices without it.
 When started from an Applications folder for the first time, the app also turns on *Open at Login*;
@@ -77,6 +76,15 @@ Known limits:
 Logs stay on your Mac, in `~/Library/Logs/NativeCast`. They contain device names, times and counters,
 but no picture or sound. Check them before you share them.
 
+## Build it yourself
+
+You need Xcode, and `brew install cmake pkgconf`. Then:
+
+    app/bouw.sh
+
+This downloads fixed versions of Python, OpenSSL, Opus, libplist, cryptography and cffi into `build/`,
+checks them, and puts them in `build/NativeCast.app`. Nothing is installed on your Mac.
+
 ## Code
 
 Comments and logs are in Dutch.
@@ -96,6 +104,9 @@ GPL-3.0-or-later, see [LICENSE](LICENSE). Built on:
 - [UxPlay](https://github.com/FDH2/UxPlay) (GPL-3.0), including its playfair and llhttp libraries.
 - [iphone-native-mirror](https://github.com/therealjosemaria/iphone-native-mirror), for the receiver and its UxPlay changes.
 - [MirrorBridge](https://github.com/draczer01/mirrorbridge/pull/5) (MIT), for Cast RTP.
+
+The app also contains Python, OpenSSL, Opus, libplist, cryptography and cffi. Their licences are in the app,
+in `Contents/Resources/licenties`, and next to the Python packages.
 
 See `vendor/*/HERKOMST.md` and `vendor/uxplay/PATCHES.md` for exact versions and changes.
 
