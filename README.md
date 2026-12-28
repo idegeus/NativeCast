@@ -60,12 +60,14 @@ Corrections are welcome; the texts are in `app/talen`.
 Seen working on real devices:
 
 - Mirroring with sound to one Cast TV, at 1080p and 30 frames per second.
+- Version 0.2.1, installed with Homebrew, mirroring to that TV.
 - Sound only, to that TV and to one Cast speaker, in sync with video on the Mac.
 
 Not confirmed yet:
 
 - Other TVs and Chromecast models, speaker groups, and waking from sleep.
-- The *always mirror* and *always extend* options on a real TV.
+- Switching with *always mirror* or *always extend* on a real TV. So far the TV was already mirrored, so
+  nothing had to change.
 
 Known limits:
 
